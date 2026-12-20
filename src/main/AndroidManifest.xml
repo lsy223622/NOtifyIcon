@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.lsy223622.NOtifyIcon.QUERY" android:protectionLevel="signature"/>
+    <uses-permission android:name="com.lsy223622.NOtifyIcon.QUERY"/>
+    <queries><package android:name="com.android.systemui"/></queries>
+    <application android:name=".App" android:label="NOtifyIcon" android:description="@string/description" android:icon="@drawable/icon" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name=".Main" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

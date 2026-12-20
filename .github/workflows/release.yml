@@ -1,0 +1,104 @@
+name: Publish Android release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  BUILD_TOOLS: 36.1.0
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Validate version tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a version tag such as v1.2.3"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Test and build unsigned APK
+        run: |
+          sdkmanager "platforms;android-37.2" "build-tools;$BUILD_TOOLS"
+          sh gradlew --no-daemon testDebugUnitTest assembleRelease
+          cd build/outputs/apk/release
+          jq -e --arg tag "$GITHUB_REF_NAME" '
+            .applicationId == "com.lsy223622.NOtifyIcon" and
+            (.elements | length) == 1 and
+            ("v" + .elements[0].versionName) == $tag
+          ' output-metadata.json || {
+            echo "::error::APK package or version does not match the release tag"
+            exit 1
+          }
+          test -s NOtifyIcon-release-unsigned.apk
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-apk
+          path: build/outputs/apk/release/NOtifyIcon-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-apk
+
+      - name: Prepare signing tools
+        run: sdkmanager "build-tools;$BUILD_TOOLS"
+
+      - name: Sign and verify APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.NOTIFYICON_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.NOTIFYICON_KEYSTORE_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE_BASE64:?Missing NOTIFYICON_KEYSTORE_BASE64}"
+          : "${KEYSTORE_PASSWORD:?Missing NOTIFYICON_KEYSTORE_PASSWORD}"
+          umask 077
+          store="$(mktemp "$RUNNER_TEMP/notifyicon.XXXXXX")"
+          trap 'rm -f -- "$store"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$store"
+          unset KEYSTORE_BASE64
+          tools="$ANDROID_HOME/build-tools/$BUILD_TOOLS"
+          apk="NOtifyIcon-$GITHUB_REF_NAME.apk"
+          "$tools/apksigner" sign --ks "$store" --ks-type PKCS12 \
+            --ks-key-alias notifyicon-release --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEYSTORE_PASSWORD --out "$apk" NOtifyIcon-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/zipalign" -c 4 "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+
+      - name: Publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="NOtifyIcon-$GITHUB_REF_NAME.apk"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "NOtifyIcon $GITHUB_REF_NAME" --generate-notes \
+            "$apk" "$apk.sha256"
