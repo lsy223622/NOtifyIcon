@@ -35,9 +35,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: 'platforms;android-37.2 build-tools;${{ env.BUILD_TOOLS }}'
+
       - name: Test and build unsigned APK
         run: |
-          sdkmanager "platforms;android-37.2" "build-tools;$BUILD_TOOLS"
           sh gradlew --no-daemon testDebugUnitTest assembleRelease
           cd build/outputs/apk/release
           jq -e --arg tag "$GITHUB_REF_NAME" '
@@ -69,7 +72,7 @@ jobs:
           name: unsigned-apk
 
       - name: Prepare signing tools
-        run: sdkmanager "build-tools;$BUILD_TOOLS"
+        run: test -x "$ANDROID_HOME/build-tools/$BUILD_TOOLS/apksigner"
 
       - name: Sign and verify APK
         env:
